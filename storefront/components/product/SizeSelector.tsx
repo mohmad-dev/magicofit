@@ -23,15 +23,17 @@ export default function SizeSelector({
           return (
             <button
               key={size}
+              type="button"
               onClick={() => isAvailable && onSelect(size)}
               disabled={!isAvailable}
+              aria-disabled={!isAvailable}
               className={cn(
                 "h-12 rounded-lg border-2 text-sm font-semibold transition-all",
                 isSelected
                   ? "border-primary-600 bg-primary-600 text-white"
                   : isAvailable
-                  ? "border-neutral-300 bg-white text-neutral-900 hover:border-primary-600 hover:text-primary-600"
-                  : "border-neutral-200 bg-neutral-50 text-neutral-400 cursor-not-allowed"
+                  ? "border-neutral-300 bg-white text-neutral-900 hover:border-primary-600 hover:text-primary-600 cursor-pointer"
+                  : "border-neutral-200 bg-neutral-100 text-neutral-400 line-through opacity-55 cursor-not-allowed"
               )}
             >
               {size}

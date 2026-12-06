@@ -37,6 +37,7 @@ const withNextIntl = createNextIntlPlugin('./i18n/request.ts');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  allowedDevOrigins: ['192.168.137.1', '192.168.1.7', 'localhost'],
   turbopack: {
     root: '..',
   },
@@ -52,6 +53,7 @@ const nextConfig = {
     removeConsole: process.env.NODE_ENV === 'production',
   },
   images: {
+    unoptimized: process.env.NODE_ENV === "development",
     formats: ['image/avif', 'image/webp'],
     deviceSizes: [320, 375, 414, 640, 750, 828, 1080, 1200, 1920, 2048, 3840],
     imageSizes: [16, 32, 48, 64, 96, 128, 256, 384],
@@ -132,10 +134,6 @@ const nextConfig = {
           {
             key: 'Referrer-Policy',
             value: 'origin-when-cross-origin'
-          },
-          {
-            key: 'Cache-Control',
-            value: 'public, max-age=31536000, immutable'
           }
         ]
       },
@@ -148,7 +146,7 @@ const nextConfig = {
           }
         ]
       },
-      {
+      ...(process.env.NODE_ENV === "production" ? [{
         source: '/_next/image(.*)',
         headers: [
           {
@@ -156,7 +154,7 @@ const nextConfig = {
             value: 'public, max-age=31536000, immutable'
           }
         ]
-      },
+      }] : []),
       // Only apply strict CSP in production
       ...(process.env.NODE_ENV === "production" ? [{
         source: "/(.*)",
@@ -193,11 +191,11 @@ const nextConfig = {
             value: [
               "default-src 'self'",
               "script-src 'self' 'unsafe-eval' 'unsafe-inline' https://accounts.google.com",
-              "frame-src 'self' https://accounts.google.com",
+              "frame-src 'self' https://accounts.google.com https://www.google.com https://maps.google.com",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
               "font-src 'self' https://fonts.gstatic.com",
-              "img-src 'self' data: blob: http://localhost:9000 https://*.r2.cloudflarestorage.com https://*.s3.amazonaws.com https://medusa-public-images.s3.eu-west-1.amazonaws.com https://images.unsplash.com https://*.unsplash.com https://placehold.co",
-              "connect-src 'self' http://localhost:9000 https://accounts.google.com https://*.meilisearch.com",
+              `img-src 'self' data: blob: http://localhost:9000 https://*.r2.cloudflarestorage.com https://*.s3.amazonaws.com https://medusa-public-images.s3.eu-west-1.amazonaws.com https://images.unsplash.com https://*.unsplash.com https://placehold.co${medusaBackendUrl ? ` ${medusaBackendUrl}` : ""}`,
+              `connect-src 'self' http://localhost:9000 https://accounts.google.com https://*.meilisearch.com${medusaBackendUrl ? ` ${medusaBackendUrl}` : ""}`,
             ].join("; "),
           },
         ],

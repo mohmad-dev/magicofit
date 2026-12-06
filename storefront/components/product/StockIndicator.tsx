@@ -8,7 +8,6 @@ interface StockIndicatorProps {
 
 export default function StockIndicator({
   quantity,
-  lowStockThreshold = 10,
   manageInventory,
 }: StockIndicatorProps) {
   // If inventory is not managed (undefined, null, or false), always show as in stock
@@ -26,17 +25,6 @@ export default function StockIndicator({
       <div className="flex items-center gap-2 text-red-600">
         <AlertTriangle className="h-4 w-4" />
         <span className="text-sm font-medium">Out of Stock</span>
-      </div>
-    );
-  }
-
-  if (quantity <= lowStockThreshold) {
-    return (
-      <div className="flex items-center gap-2 text-primary-600">
-        <AlertTriangle className="h-4 w-4" />
-        <span className="text-sm font-medium">
-          Only {quantity} left in stock
-        </span>
       </div>
     );
   }

@@ -10,8 +10,6 @@ import ProductGallery from "@/components/product/ProductGallery";
 import SizeSelector from "@/components/product/SizeSelector";
 import ColorSelector from "@/components/product/ColorSelector";
 import AddToCartButton from "@/components/product/AddToCartButton";
-import StockIndicator from "@/components/product/StockIndicator";
-import UrgencyBadge from "@/components/product/UrgencyBadge";
 import CompleteTheLook from "@/components/product/CompleteTheLook";
 import RelatedProductsCarousel from "@/components/product/RelatedProductsCarousel";
 import ProductTabs from "@/components/product/ProductTabs";
@@ -66,18 +64,22 @@ export default function ProductPage() {
         const productData = await getProductByHandle(handle, regionId);
         setProduct(productData);
         
-        // Set default selected options from first variant
+        // Set default selected options from first in-stock variant (fallback to first variant)
         if (productData.variants && productData.variants.length > 0) {
-          const firstVariant = productData.variants[0];
-          const defaultSize = getVariantOptionValue(firstVariant.options, "Size");
-          const defaultColor = getVariantOptionValue(firstVariant.options, "Color");
+          const isInStockVar = (v: any) =>
+            v?.manage_inventory === false ||
+            v?.allow_backorder === true ||
+            (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : false);
+          const defaultVariant = productData.variants.find(isInStockVar) || productData.variants[0];
+          const defaultSize = getVariantOptionValue(defaultVariant.options, "Size");
+          const defaultColor = getVariantOptionValue(defaultVariant.options, "Color");
           if (defaultSize) setSelectedSize(defaultSize);
           if (defaultColor) setSelectedColor(defaultColor);
           // Set defaults for all other options (Fabric, Material, etc.)
           if (productData.options) {
             const initialOpts: Record<string, string> = {};
             productData.options.forEach((opt) => {
-              const val = getVariantOptionValue(firstVariant.options, opt.title);
+              const val = getVariantOptionValue(defaultVariant.options, opt.title);
               if (val) initialOpts[opt.title] = val;
             });
             setSelectedOptions(initialOpts);
@@ -102,7 +104,15 @@ export default function ProductPage() {
         try {
           const categoryId = product!.categories?.[0]?.id;
           if (!categoryId) return;
-          const data = await getProducts({ limit: 10, category_id: [categoryId] });
+          let regionId = process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined;
+          if (!regionId) {
+            try {
+              const regions = await getRegions();
+              const egyptRegion = regions.find(r => r.currency_code === 'egp') || regions[0];
+              regionId = egyptRegion?.id;
+            } catch {}
+          }
+          const data = await getProducts({ limit: 10, category_id: [categoryId], region_id: regionId });
           const transformed = data.products
             .filter((p: MedusaProduct) => p.id !== currentProductId)
             .map((p: MedusaProduct) => {
@@ -234,7 +244,23 @@ export default function ProductPage() {
   // Always use first variant price (fixed price for all options)
   const price = getPrice(firstVariant);
   const originalPrice = getOriginalPrice(firstVariant);
-  const inventoryQuantity = firstVariant?.inventory_quantity ?? 0;
+
+  const isVariantInStock = (v: any) =>
+    v?.manage_inventory === false ||
+    v?.allow_backorder === true ||
+    (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : false);
+
+  const activeVariant = selectedVariant || firstVariant;
+  const inventoryQuantity = activeVariant?.inventory_quantity ?? 0;
+  const manageInventory = activeVariant?.manage_inventory;
+  const allowBackorder = activeVariant?.allow_backorder;
+  const selectedInStock = activeVariant ? isVariantInStock(activeVariant) : true;
+  const maxQuantity =
+    manageInventory !== false && !allowBackorder && inventoryQuantity > 0
+      ? inventoryQuantity
+      : 99;
+  const clampedQuantity = Math.min(quantity, maxQuantity);
+
   // Calculate discount from compare_at_price (originalPrice)
   const discount = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
 
@@ -246,27 +272,32 @@ export default function ProductPage() {
   ];
 
   const handleAddToCart = (productId: string) => {
+    if (!selectedInStock) return;
     addItem({
       productId,
       name: product.title || "",
       image: product.thumbnail || "",
       price: price,
-      quantity: 1,
+      quantity: clampedQuantity,
+      variant: {
+        size: selectedSize,
+        color: selectedColor,
+      },
+      variantId: activeVariant?.id,
     });
     openCart();
   };
 
   const handleBuyNow = () => {
-    // Use selected variant or first variant
-    const variantToUse = selectedVariant || firstVariant;
-    if (!variantToUse) return;
+    const variantToUse = activeVariant;
+    if (!variantToUse || !selectedInStock) return;
 
     addItem({
       productId: product.id,
       name: product.title || "",
       image: product.thumbnail || "",
       price: price,
-      quantity,
+      quantity: clampedQuantity,
       variant: {
         size: selectedSize,
         color: selectedColor,
@@ -322,14 +353,6 @@ export default function ProductPage() {
             )}
           </div>
 
-          {/* Stock Status & Urgency */}
-          <div className="flex items-center gap-3 py-3 px-4 bg-neutral-50 rounded-xl">
-            <StockIndicator quantity={inventoryQuantity} manageInventory={selectedVariant?.manage_inventory} />
-            {inventoryQuantity > 0 && inventoryQuantity <= 5 && (
-              <UrgencyBadge stock={inventoryQuantity} />
-            )}
-          </div>
-
           {/* Variant Selectors - Dynamic for ALL product options */}
           <div className="space-y-4">
             {product.options?.filter((o) => {
@@ -350,10 +373,42 @@ export default function ProductPage() {
                 if (isSize) setSelectedSize(val);
                 else if (isColor) setSelectedColor(val);
                 else setSelectedOptions((prev) => ({ ...prev, [option.title]: val }));
+
+                // If changing this option makes the current combo unavailable/nonexistent,
+                // sync sibling options to an in-stock variant that has this value.
+                const nextSize = isSize ? val : selectedSize;
+                const nextColor = isColor ? val : selectedColor;
+                const exactCombo = product.variants?.find(
+                  (v) =>
+                    (!nextSize || getVariantOptionValue(v.options, "Size") === nextSize) &&
+                    (!nextColor || getVariantOptionValue(v.options, "Color") === nextColor) &&
+                    isVariantInStock(v)
+                );
+                if (!exactCombo && product.variants) {
+                  const fallbackMatch =
+                    product.variants.find(
+                      (v) =>
+                        getVariantOptionValue(v.options, option.title) === val &&
+                        isVariantInStock(v)
+                    ) ||
+                    product.variants.find(
+                      (v) => getVariantOptionValue(v.options, option.title) === val
+                    );
+                  if (fallbackMatch) {
+                    const matchedSize = getVariantOptionValue(fallbackMatch.options, "Size");
+                    const matchedColor = getVariantOptionValue(fallbackMatch.options, "Color");
+                    if (matchedSize && !isSize) setSelectedSize(matchedSize);
+                    if (matchedColor && !isColor) setSelectedColor(matchedColor);
+                  }
+                }
               };
-              const availableValues = product.variants?.map((v) => getVariantOptionValue(v.options, option.title)).filter(Boolean) as string[];
-              // If no available values found, allow all options (no inventory restriction)
-              const finalAvailableValues = availableValues.length > 0 ? availableValues : undefined;
+              const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+              const finalAvailableValues = hasVariants
+                ? (product.variants
+                    .filter((v) => isVariantInStock(v))
+                    .map((v) => getVariantOptionValue(v.options, option.title))
+                    .filter(Boolean) as string[])
+                : undefined;
 
               if (isColor) {
                 return (
@@ -426,17 +481,21 @@ export default function ProductPage() {
               <motion.button
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                className="w-12 h-12 rounded-xl border-2 border-neutral-200 hover:border-primary-600 hover:bg-primary-50 flex items-center justify-center transition-all"
+                type="button"
+                disabled={!selectedInStock || clampedQuantity <= 1}
+                onClick={() => setQuantity(Math.max(1, clampedQuantity - 1))}
+                className="w-12 h-12 rounded-xl border-2 border-neutral-200 hover:border-primary-600 hover:bg-primary-50 flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Minus className="w-5 h-5 text-neutral-600" />
               </motion.button>
-              <span className="w-16 text-center text-2xl font-bold text-neutral-900">{quantity}</span>
+              <span className="w-16 text-center text-2xl font-bold text-neutral-900">{clampedQuantity}</span>
               <motion.button
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                onClick={() => setQuantity(quantity + 1)}
-                className="w-12 h-12 rounded-xl border-2 border-neutral-200 hover:border-primary-600 hover:bg-primary-50 flex items-center justify-center transition-all"
+                type="button"
+                disabled={!selectedInStock || clampedQuantity >= maxQuantity}
+                onClick={() => setQuantity(Math.min(maxQuantity, clampedQuantity + 1))}
+                className="w-12 h-12 rounded-xl border-2 border-neutral-200 hover:border-primary-600 hover:bg-primary-50 flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Plus className="w-5 h-5 text-neutral-600" />
               </motion.button>
@@ -454,16 +513,18 @@ export default function ProductPage() {
                 size: selectedSize,
                 color: selectedColor,
               }}
-              variantId={selectedVariant?.id}
-              inStock={true}
-              quantity={quantity}
+              variantId={activeVariant?.id}
+              inStock={selectedInStock}
+              quantity={clampedQuantity}
               fullWidth
               size="lg"
             />
             
             <button
+              type="button"
+              disabled={!selectedInStock}
               onClick={handleBuyNow}
-              className="w-full h-14 bg-neutral-900 text-white font-bold rounded-xl hover:bg-neutral-800 transition-all shadow-lg hover:shadow-xl uppercase tracking-wide flex items-center justify-center gap-2"
+              className="w-full h-14 bg-neutral-900 text-white font-bold rounded-xl hover:bg-neutral-800 transition-all shadow-lg hover:shadow-xl uppercase tracking-wide flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {t("buyNow")}
             </button>
@@ -726,10 +787,12 @@ export default function ProductPage() {
               </p>
             </div>
             <button
+              type="button"
+              disabled={!selectedInStock}
               onClick={() => handleAddToCart(product.id)}
-              className="flex-none px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm rounded-lg transition-colors uppercase tracking-wide"
+              className="flex-none px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold text-sm rounded-lg transition-colors uppercase tracking-wide disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {t("addToCart")}
+              {selectedInStock ? t("addToCart") : t("unavailable")}
             </button>
           </div>
         </div>

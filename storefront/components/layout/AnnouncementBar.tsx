@@ -43,8 +43,8 @@ export default function AnnouncementBar({
   };
 
   const fallbackMessage = isAr
-    ? "شحن مجاني للطلبات فوق 2,000 ج.م. • الدفع عند الاستلام لجميع محافظات مصر"
-    : "Free shipping on orders over 2,000 EGP • Cash on delivery across Egypt";
+    ? "التوصيل والمعاينة مجاناً داخل بني سويف • شحن مجاني للطلبات فوق 2,000 ج.م. لباقي المحافظات"
+    : "Free delivery & inspection inside Beni Suef • Free shipping over 2,000 EGP across Egypt";
 
   const campaignMessages = campaigns.map((c) => {
     if (c.name === "خصم 15% لأول مرة لتسجيل واتساب") {

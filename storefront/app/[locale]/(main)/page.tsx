@@ -125,6 +125,19 @@ async function getHomeData() {
 
       const categoryIds = product.categories?.map((c: any) => c.id || c.category_id) || [];
 
+      const variants: any[] = Array.isArray(product.variants) ? product.variants : [];
+      const isVarInStock = (v: any) =>
+        v?.manage_inventory === false ||
+        v?.allow_backorder === true ||
+        (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : false);
+
+      const inStock = variants.length > 0 ? variants.some(isVarInStock) : true;
+      const managedVariants = variants.filter((v) => v?.manage_inventory !== false && !v?.allow_backorder);
+      const stock =
+        managedVariants.length > 0
+          ? managedVariants.reduce((sum, v) => sum + Math.max(0, Number(v?.inventory_quantity ?? 0)), 0)
+          : firstVariant?.inventory_quantity ?? undefined;
+
       return {
         id: product.id,
         name: product.title || "",
@@ -132,8 +145,8 @@ async function getHomeData() {
         originalPrice: originalPrice,
         image: image,
         hoverImage: hoverImage,
-        inStock: true,
-        stock: firstVariant?.inventory_quantity ?? 0,
+        inStock,
+        stock,
         handle: product.handle || "",
         categoryIds,
       };

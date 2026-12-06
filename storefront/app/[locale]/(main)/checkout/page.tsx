@@ -7,14 +7,18 @@ import { useState, useEffect, useRef } from "react";
 import { useCartStore } from "@/stores/cart-store";
 import { useRouter } from "next/navigation";
 import { processDirectOrder } from "@/actions/checkout";
-import { Package, Truck, Search, ChevronDown, Check } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { Package, Truck, Search, ChevronDown, Check, MapPin, Store } from "lucide-react";
+import { useLocale, useTranslations } from "next-intl";
 
 export default function CheckoutPage() {
   const router = useRouter();
   const { items, clearCart, medusaCartId } = useCartStore();
   const t = useTranslations("checkout");
   const tCommon = useTranslations("common");
+  const locale = useLocale();
+  const isAr = locale === "ar";
+
+  const [deliveryMethod, setDeliveryMethod] = useState<"delivery" | "pickup">("delivery");
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOrderPlaced, setIsOrderPlaced] = useState(false);
@@ -95,14 +99,19 @@ export default function CheckoutPage() {
     ["جنوب سيناء", "southSinai"],
   ];
 
-  // Fetch shipping price when governorate changes or cart is created
+  // Fetch shipping price when governorate or delivery method changes
   useEffect(() => {
+    if (deliveryMethod === "pickup" || formData.city === "بني سويف") {
+      setShippingPrice(0);
+      setIsLoadingShipping(false);
+      return;
+    }
+
     const fetchShippingPrice = async () => {
       if (!formData.city || !medusaCartId) return;
 
       setIsLoadingShipping(true);
       try {
-        // API requires cart_id, not region_id
         const url = `${process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL}/store/shipping-options?cart_id=${medusaCartId}`;
 
         const response = await fetch(url, {
@@ -112,55 +121,38 @@ export default function CheckoutPage() {
         });
         const data = await response.json();
         const options = data.shipping_options || [];
-        
-        // Detailed logging to show all fields
-        console.log('=== SHIPPING OPTIONS DEBUG ===');
-        console.log('Total options:', options.length);
-        console.log('Full API response:', JSON.stringify(data, null, 2));
-        options.forEach((opt: any, index: number) => {
-          console.log(`--- Option ${index + 1} ---`);
-          console.log('id:', opt.id);
-          console.log('name:', opt.name);
-          console.log('amount:', opt.amount);
-          console.log('type:', opt.type);
-          console.log('type?.id:', opt.type?.id);
-          console.log('type?.code:', opt.type?.code);
-          console.log('type?.label:', opt.type?.label);
-          console.log('Full option:', JSON.stringify(opt, null, 2));
-        });
-        console.log('Looking for governorate:', formData.city);
-        console.log('=============================');
-        
-        // Find matching shipping option by type code
+
         const shippingOptionCode = GOVERNORATE_TO_SHIPPING_CODE[formData.city];
         const selectedOption = options.find((opt: any) =>
           shippingOptionCode && opt.type?.code === shippingOptionCode
         );
-        
-        console.log('Selected option:', selectedOption, 'Code:', shippingOptionCode);
-        
-        if (selectedOption?.amount) {
-          // API returns amount in EGP directly (not minor units)
+
+        if (typeof selectedOption?.amount === "number") {
           setShippingPrice(selectedOption.amount);
         } else {
-          // Fallback to first option or default
-          const fallbackOption = options[0];
-          if (fallbackOption?.amount) {
+          const fallbackOption =
+            options.find(
+              (opt: any) =>
+                opt.type?.code !== "store-pickup" &&
+                !String(opt.name || "").toLowerCase().includes("pickup") &&
+                !String(opt.name || "").includes("الاستلام")
+            ) || options[0];
+          if (typeof fallbackOption?.amount === "number") {
             setShippingPrice(fallbackOption.amount);
           } else {
-            setShippingPrice(30); // Default fallback
+            setShippingPrice(30);
           }
         }
       } catch (error) {
         console.error("Failed to fetch shipping price:", error);
-        setShippingPrice(30); // Default fallback
+        setShippingPrice(30);
       } finally {
         setIsLoadingShipping(false);
       }
     };
-    
+
     fetchShippingPrice();
-  }, [formData.city, medusaCartId]);
+  }, [formData.city, medusaCartId, deliveryMethod]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -215,7 +207,7 @@ export default function CheckoutPage() {
       newErrors.phone = t("phoneInvalid");
     }
     
-    if (!formData.address.trim()) {
+    if (deliveryMethod === "delivery" && !formData.address.trim()) {
       newErrors.address = t("addressRequired");
     }
     
@@ -232,11 +224,21 @@ export default function CheckoutPage() {
     
     setIsSubmitting(true);
 
+    const effectiveAddress =
+      deliveryMethod === "pickup"
+        ? {
+            ...formData,
+            city: "بني سويف",
+            address: "الاستلام من فرع بني سويف - بجوار قاعة القصر",
+          }
+        : formData;
+
     try {
       const response = await processDirectOrder({
         items: items,
-        shippingAddress: formData,
+        shippingAddress: effectiveAddress,
         medusaCartId: medusaCartId,
+        deliveryMethod,
       });
 
       // Navigate to Success Page FIRST, then clear cart (clearing triggers redirect to /shop)
@@ -246,8 +248,10 @@ export default function CheckoutPage() {
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('lastOrder', JSON.stringify({
           orderId,
+          confirmToken: (response as any).confirmToken || null,
           items: items.map(i => ({ id: i.productId, name: i.name, price: i.price, quantity: i.quantity, image: i.image })),
-          shippingAddress: formData,
+          shippingAddress: effectiveAddress,
+          deliveryMethod,
           cartSummary: cartData,
         }));
       }
@@ -331,85 +335,165 @@ export default function CheckoutPage() {
                 )}
               </div>
 
+              {/* Delivery Method Toggle */}
               <div>
-                <label htmlFor="city" className="block text-sm font-bold text-neutral-800 mb-2">
-                  {t("city")} *
-                </label>
-                {/* Searchable Governorate Dropdown */}
-                <div className="relative" ref={govDropdownRef}>
+                <span className="block text-sm font-bold text-neutral-800 mb-2">
+                  {isAr ? "طريقة الاستلام" : "Delivery Method"} *
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    id="city"
-                    onClick={() => setIsGovDropdownOpen(!isGovDropdownOpen)}
-                    className={`w-full rounded-xl border px-4 py-3 font-medium focus:outline-none focus:ring-2 transition-all text-left flex items-center justify-between bg-white ${!formData.city ? 'text-neutral-400' : 'text-neutral-900'} ${errors.city ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : 'border-neutral-300 focus:border-primary-500 focus:ring-primary-500/20'}`}
-                    aria-required="true"
+                    onClick={() => setDeliveryMethod("delivery")}
+                    className={`flex items-start gap-3 p-3.5 rounded-xl border-2 text-start transition-all cursor-pointer ${
+                      deliveryMethod === "delivery"
+                        ? "border-primary-600 bg-primary-50/70"
+                        : "border-neutral-200 bg-white hover:border-neutral-300"
+                    }`}
                   >
-                    <span>{formData.city || t("selectGovernorate")}</span>
-                    <ChevronDown className={`h-4 w-4 text-neutral-500 transition-transform ${isGovDropdownOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                  {isGovDropdownOpen && (
-                    <div className="absolute z-50 mt-1 w-full bg-white rounded-xl border border-neutral-200 shadow-lg overflow-hidden">
-                      <div className="p-2 border-b border-neutral-100">
-                        <div className="relative">
-                          <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
-                          <input
-                            type="text"
-                            value={govSearch}
-                            onChange={(e) => setGovSearch(e.target.value)}
-                            placeholder={t("searchGovernorate")}
-                            className="w-full pr-9 pl-3 py-2 text-sm rounded-lg border border-neutral-200 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500/20"
-                            autoFocus
-                          />
-                        </div>
-                      </div>
-                      <div className="max-h-56 overflow-y-auto">
-                        {governorates.filter(([ar, en]) => ar.includes(govSearch) || en.toLowerCase().includes(govSearch.toLowerCase())).map(([arValue, enKey]) => (
-                          <button
-                            key={arValue}
-                            type="button"
-                            onClick={() => {
-                              setFormData(prev => ({ ...prev, city: arValue }));
-                              setIsGovDropdownOpen(false);
-                              setGovSearch("");
-                            }}
-                            className={`w-full px-4 py-2.5 text-sm text-right flex items-center justify-between hover:bg-primary-50 transition-colors ${formData.city === arValue ? 'bg-primary-50 text-primary-700 font-bold' : 'text-neutral-700'}`}
-                          >
-                            <span>{t(enKey)}</span>
-                            {formData.city === arValue && <Check className="h-4 w-4 text-primary-600" />}
-                          </button>
-                        ))}
-                        {governorates.filter(([ar, en]) => ar.includes(govSearch) || en.toLowerCase().includes(govSearch.toLowerCase())).length === 0 && (
-                          <div className="px-4 py-3 text-sm text-neutral-400 text-center">{t("noGovernorateFound")}</div>
-                        )}
-                      </div>
+                    <Truck className={`h-5 w-5 mt-0.5 flex-shrink-0 ${deliveryMethod === "delivery" ? "text-primary-600" : "text-neutral-500"}`} />
+                    <div>
+                      <p className="font-bold text-sm text-neutral-900">
+                        {isAr ? "التوصيل للمنزل" : "Home Delivery"}
+                      </p>
+                      <p className="text-xs text-neutral-500 mt-0.5">
+                        {isAr ? "شحن لجميع محافظات مصر" : "Shipping across Egypt"}
+                      </p>
                     </div>
-                  )}
-                  <input type="hidden" name="city" value={formData.city} required />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeliveryMethod("pickup");
+                      setShippingPrice(0);
+                    }}
+                    className={`flex items-start gap-3 p-3.5 rounded-xl border-2 text-start transition-all cursor-pointer ${
+                      deliveryMethod === "pickup"
+                        ? "border-primary-600 bg-primary-50/70"
+                        : "border-neutral-200 bg-white hover:border-neutral-300"
+                    }`}
+                  >
+                    <Store className={`h-5 w-5 mt-0.5 flex-shrink-0 ${deliveryMethod === "pickup" ? "text-primary-600" : "text-neutral-500"}`} />
+                    <div>
+                      <p className="font-bold text-sm text-neutral-900">
+                        {isAr ? "الاستلام من فرع بني سويف" : "Beni Suef Branch Pickup"}
+                      </p>
+                      <p className="text-xs text-emerald-700 font-bold mt-0.5">
+                        {isAr ? "مجاناً — 0 ج.م." : "Free — 0 EGP"}
+                      </p>
+                    </div>
+                  </button>
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="address" className="block text-sm font-bold text-neutral-800 mb-2">
-                  {t("detailedAddress")} *
-                </label>
-                <input
-                  type="text"
-                  id="address"
-                  name="address"
-                  value={formData.address}
-                  onChange={handleChange}
-                  required
-                  aria-required="true"
-                  aria-invalid={errors.address ? "true" : "false"}
-                  aria-describedby={errors.address ? "address-error" : undefined}
-                  className={`w-full rounded-xl border px-4 py-3 font-medium focus:outline-none focus:ring-2 transition-all ${errors.address ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : 'border-neutral-300 focus:border-primary-500 focus:ring-primary-500/20'}`}
-                />
-                {errors.address && (
-                  <p id="address-error" className="text-red-600 text-sm mt-1" role="alert">
-                    {errors.address}
-                  </p>
-                )}
-              </div>
+              {deliveryMethod === "pickup" ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex items-start gap-3">
+                  <MapPin className="h-5 w-5 text-emerald-700 mt-0.5 flex-shrink-0" />
+                  <div className="text-sm">
+                    <p className="font-bold text-neutral-900">
+                      {isAr ? "فرع الماجيكو للرياضة — بني سويف" : "MagicOFit Store — Beni Suef"}
+                    </p>
+                    <p className="text-neutral-700 mt-0.5">
+                      {isAr
+                        ? "بني سويف، بجوار قاعة القصر — الاستلام مجاناً بدون أي مصاريف شحن."
+                        : "Beni Suef, Next to Palace Hall — Free store pickup with zero shipping fee."}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label htmlFor="city" className="block text-sm font-bold text-neutral-800 mb-2">
+                      {t("city")} *
+                    </label>
+                    {/* Searchable Governorate Dropdown */}
+                    <div className="relative" ref={govDropdownRef}>
+                      <button
+                        type="button"
+                        id="city"
+                        onClick={() => setIsGovDropdownOpen(!isGovDropdownOpen)}
+                        className={`w-full rounded-xl border px-4 py-3 font-medium focus:outline-none focus:ring-2 transition-all text-left flex items-center justify-between bg-white ${!formData.city ? 'text-neutral-400' : 'text-neutral-900'} ${errors.city ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : 'border-neutral-300 focus:border-primary-500 focus:ring-primary-500/20'}`}
+                        aria-required="true"
+                      >
+                        <span>{formData.city || t("selectGovernorate")}</span>
+                        <ChevronDown className={`h-4 w-4 text-neutral-500 transition-transform ${isGovDropdownOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                      {isGovDropdownOpen && (
+                        <div className="absolute z-50 mt-1 w-full bg-white rounded-xl border border-neutral-200 shadow-lg overflow-hidden">
+                          <div className="p-2 border-b border-neutral-100">
+                            <div className="relative">
+                              <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+                              <input
+                                type="text"
+                                value={govSearch}
+                                onChange={(e) => setGovSearch(e.target.value)}
+                                placeholder={t("searchGovernorate")}
+                                className="w-full pr-9 pl-3 py-2 text-sm rounded-lg border border-neutral-200 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500/20"
+                                autoFocus
+                              />
+                            </div>
+                          </div>
+                          <div className="max-h-56 overflow-y-auto">
+                            {governorates.filter(([ar, en]) => ar.includes(govSearch) || en.toLowerCase().includes(govSearch.toLowerCase())).map(([arValue, enKey]) => (
+                              <button
+                                key={arValue}
+                                type="button"
+                                onClick={() => {
+                                  setFormData(prev => ({ ...prev, city: arValue }));
+                                  setIsGovDropdownOpen(false);
+                                  setGovSearch("");
+                                }}
+                                className={`w-full px-4 py-2.5 text-sm text-right flex items-center justify-between hover:bg-primary-50 transition-colors ${formData.city === arValue ? 'bg-primary-50 text-primary-700 font-bold' : 'text-neutral-700'}`}
+                              >
+                                <span>{t(enKey)}</span>
+                                {formData.city === arValue && <Check className="h-4 w-4 text-primary-600" />}
+                              </button>
+                            ))}
+                            {governorates.filter(([ar, en]) => ar.includes(govSearch) || en.toLowerCase().includes(govSearch.toLowerCase())).length === 0 && (
+                              <div className="px-4 py-3 text-sm text-neutral-400 text-center">{t("noGovernorateFound")}</div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      <input type="hidden" name="city" value={formData.city} required />
+                    </div>
+                  </div>
+
+                  {formData.city === "بني سويف" && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-900 flex items-center gap-2">
+                      <Check className="h-4 w-4 text-emerald-700 flex-shrink-0" />
+                      <span>
+                        {isAr
+                          ? "التوصيل والمعاينة مجاناً داخل بني سويف (0 ج.م.) — لا يُطلب تحويل مصاريف شحن مسبقاً."
+                          : "Free delivery & inspection inside Beni Suef (0 EGP) — no upfront shipping transfer required."}
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="address" className="block text-sm font-bold text-neutral-800 mb-2">
+                      {t("detailedAddress")} *
+                    </label>
+                    <input
+                      type="text"
+                      id="address"
+                      name="address"
+                      value={formData.address}
+                      onChange={handleChange}
+                      required={deliveryMethod === "delivery"}
+                      aria-required={deliveryMethod === "delivery"}
+                      aria-invalid={errors.address ? "true" : "false"}
+                      aria-describedby={errors.address ? "address-error" : undefined}
+                      className={`w-full rounded-xl border px-4 py-3 font-medium focus:outline-none focus:ring-2 transition-all ${errors.address ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20' : 'border-neutral-300 focus:border-primary-500 focus:ring-primary-500/20'}`}
+                    />
+                    {errors.address && (
+                      <p id="address-error" className="text-red-600 text-sm mt-1" role="alert">
+                        {errors.address}
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
 
               {/* Payment Section - Forced COD */}
               <div className="pt-4 border-t border-neutral-100 mt-6">

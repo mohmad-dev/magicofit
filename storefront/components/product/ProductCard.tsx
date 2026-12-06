@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import { Link } from "@/i18n/navigation";
-import UrgencyBadge from "./UrgencyBadge";
 import { formatPrice, getProductImageUrl } from "@/lib/utils";
 import { useCartStore } from "@/stores/cart-store";
 import { useWishlistStore } from "@/stores/wishlist-store";
@@ -34,7 +33,6 @@ export default function ProductCard({
   image,
   hoverImage,
   inStock = true,
-  stock,
   hideAddToCart = false,
   priority = false,
 }: ProductCardProps) {
@@ -136,13 +134,6 @@ export default function ProductCard({
           <span className="font-latin pointer-events-none absolute top-2.5 start-2.5 z-10 rounded-md bg-[#D9480F] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
             -{discount}%
           </span>
-        )}
-
-        {/* Low Stock Indicator */}
-        {inStock && stock !== undefined && stock > 0 && stock <= 5 && (
-          <div className="pointer-events-none absolute bottom-2.5 start-2.5 z-10">
-            <UrgencyBadge stock={stock} />
-          </div>
         )}
 
         {/* Always-Visible Touch-Friendly Wishlist Heart */}

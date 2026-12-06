@@ -61,6 +61,7 @@ interface CheckoutData {
   items: CartItem[];
   shippingAddress: ShippingAddress;
   medusaCartId?: string | null;
+  deliveryMethod?: "delivery" | "pickup";
 }
 
 export async function processDirectOrder(data: CheckoutData) {
@@ -122,20 +123,30 @@ export async function processDirectOrder(data: CheckoutData) {
 
     // Update Cart with shipping details
     const finalEmail = customerEmail || data.shippingAddress.email || `whatsapp_${data.shippingAddress.phone}@magicofit.local`;
+    const deliveryMethod = data.deliveryMethod === "pickup" ? "pickup" : "delivery";
+    const isBeniSuefFreeDelivery =
+      deliveryMethod === "delivery" && data.shippingAddress.city === "بني سويف";
 
     await medusaClient.post(`/store/carts/${cartId}`, {
       email: finalEmail,
+      metadata: {
+        delivery_method: deliveryMethod,
+        free_beni_suef_delivery: isBeniSuefFreeDelivery,
+      },
       shipping_address: {
         first_name: data.shippingAddress.fullName,
         last_name: ".",
         phone: data.shippingAddress.phone,
-        address_1: data.shippingAddress.address,
-        city: data.shippingAddress.city,
+        address_1:
+          deliveryMethod === "pickup"
+            ? "الاستلام من فرع بني سويف - بجوار قاعة القصر"
+            : data.shippingAddress.address,
+        city: deliveryMethod === "pickup" ? "بني سويف" : data.shippingAddress.city,
         country_code: "eg",
       },
     }, { headers: authHeaders }).catch(e => console.error("Update cart error:", e));
 
-    // Add shipping method - match governorate to shipping option
+    // Add shipping method - match store pickup or governorate to shipping option
     try {
       const shippingOptions: any = await medusaClient.get(
         `/store/shipping-options?cart_id=${cartId}`,
@@ -143,15 +154,39 @@ export async function processDirectOrder(data: CheckoutData) {
       );
       const options = shippingOptions.shipping_options || shippingOptions;
       if (options && options.length > 0) {
+        let selectedOption: any = null;
+        if (deliveryMethod === "pickup") {
+          selectedOption =
+            options.find(
+              (opt: any) =>
+                opt.type?.code === "store-pickup" ||
+                String(opt.name || "").toLowerCase().includes("pickup") ||
+                String(opt.name || "").includes("الاستلام") ||
+                Number(opt.amount) === 0
+            ) || options[0];
+      } else {
         // Try to find the shipping option matching the selected governorate by code
         const shippingOptionCode = GOVERNORATE_TO_SHIPPING_CODE[data.shippingAddress.city];
-        let selectedOption = options.find((opt: any) =>
+        selectedOption = options.find((opt: any) =>
           shippingOptionCode && opt.type?.code === shippingOptionCode
         );
-        // Fallback to first option if no match found
-        if (!selectedOption) {
-          selectedOption = options[0];
+        if (!selectedOption && isBeniSuefFreeDelivery) {
+          selectedOption = options.find(
+            (opt: any) =>
+              opt.type?.code === "beni-suef" ||
+              String(opt.name || "").includes("بني سويف")
+          );
         }
+        if (!selectedOption) {
+          selectedOption =
+            options.find(
+              (opt: any) =>
+                opt.type?.code !== "store-pickup" &&
+                !String(opt.name || "").toLowerCase().includes("pickup") &&
+                !String(opt.name || "").includes("الاستلام")
+            ) || options[0];
+        }
+      }
         await medusaClient.post(`/store/carts/${cartId}/shipping-methods`, {
           option_id: selectedOption.id,
         }, { headers: authHeaders });
@@ -227,7 +262,26 @@ export async function processDirectOrder(data: CheckoutData) {
       };
     }
 
-    return { success: true, cartId: cartId, orderId, cartSummary };
+    let confirmToken: string | null = null;
+    if (typeof orderId === "string" && orderId.startsWith("order_")) {
+      try {
+        const linkRes: any = await medusaClient.post(
+          `/store/order-confirmation/link`,
+          {
+            order_id: orderId,
+            phone: data.shippingAddress.phone,
+          },
+          { headers: authHeaders }
+        );
+        if (typeof linkRes?.token === "string") {
+          confirmToken = linkRes.token;
+        }
+      } catch (tokenErr) {
+        console.warn("Could not pre-generate order confirmation token:", tokenErr);
+      }
+    }
+
+    return { success: true, cartId: cartId, orderId, confirmToken, cartSummary };
   } catch (error) {
     console.error("Direct Order Error:", error);
     return {

@@ -18,8 +18,11 @@ export async function getProducts(params?: {
   if (params?.tags) params.tags.forEach(tag => queryParams.append('tags[]', tag))
   if (params?.region_id) queryParams.append('region_id', params.region_id)
   
-  // Medusa v2 often needs specific fields for pricing
-  queryParams.append('fields', '*variants.calculated_price,*categories,*collection')
+  // Medusa v2 often needs specific fields for pricing and variant inventory
+  queryParams.append(
+    'fields',
+    '*variants.calculated_price,*variants.inventory_quantity,*variants.manage_inventory,*variants.allow_backorder,*categories,*collection'
+  )
 
   const queryString = queryParams.toString()
   const endpoint = `/store/products${queryString ? `?${queryString}` : ''}`
@@ -42,7 +45,10 @@ export async function getProductByHandle(handle: string, regionId?: string): Pro
   const queryParams = new URLSearchParams()
   queryParams.append('handle', handle)
   if (regionId) queryParams.append('region_id', regionId)
-  queryParams.append('fields', '*variants.calculated_price,*variants.options,*variants.options.option,*categories,*variants.inventory_quantity')
+  queryParams.append(
+    'fields',
+    '*variants.calculated_price,*variants.options,*variants.options.option,*categories,*variants.inventory_quantity,*variants.manage_inventory,*variants.allow_backorder'
+  )
   const queryString = queryParams.toString()
   const endpoint = `/store/products?${queryString}`
   return medusaClient.get<{ products: MedusaProduct[] }>(endpoint)

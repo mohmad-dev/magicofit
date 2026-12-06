@@ -3,10 +3,11 @@
 import { Container } from "@/components/layout/Container";
 import { CheckCircle2, Package, Truck, CreditCard, MapPin, Mail, Phone } from "lucide-react";
 import Link from "next/link";
+import { Link as LocaleLink } from "@/i18n/navigation";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, useEffect } from "react";
 import { formatPrice, getProductImageUrl } from "@/lib/utils";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Image from "next/image";
 
 interface OrderItem {
@@ -19,6 +20,8 @@ interface OrderItem {
 
 interface OrderData {
   orderId: string | number;
+  confirmToken?: string | null;
+  deliveryMethod?: "delivery" | "pickup";
   items: OrderItem[];
   shippingAddress: {
     fullName: string;
@@ -37,6 +40,8 @@ interface OrderData {
 
 function SuccessContent() {
   const searchParams = useSearchParams();
+  const locale = useLocale();
+  const isAr = locale === "ar";
   const t = useTranslations("checkoutSuccess");
   const tCheckout = useTranslations("checkout");
   const orderId = searchParams.get('order_id') || Math.floor(100000 + Math.random() * 900000);
@@ -47,11 +52,14 @@ function SuccessContent() {
     try {
       const stored = sessionStorage.getItem('lastOrder');
       if (stored) {
-        setOrderData(JSON.parse(stored));
-        sessionStorage.removeItem('lastOrder');
+        const parsed = JSON.parse(stored);
+        const paramOrderId = searchParams.get('order_id');
+        if (!paramOrderId || String(parsed?.orderId) === String(paramOrderId)) {
+          setOrderData(parsed);
+        }
       }
     } catch {}
-  }, []);
+  }, [searchParams]);
 
   const items = orderData?.items || [];
   // item.price is already in pounds (divided by 100 when added to cart)
@@ -77,6 +85,37 @@ function SuccessContent() {
           {t('subtitle', { orderId })}
         </p>
       </div>
+
+      {orderData?.confirmToken && (
+        <div className="mb-8 rounded-2xl border border-[#0F1115]/15 bg-[#F5F5F5] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-lg font-extrabold text-[#111318]">
+              {isAr
+                ? "الخطوة التالية: تأكيد الطلب الآن"
+                : "Next Step: Confirm Your Order Now"}
+            </h2>
+            <p className="text-sm text-[#525252] mt-1">
+              {orderData.deliveryMethod === "pickup"
+                ? isAr
+                  ? "اضغط لتأكيد حجز الاستلام من فرع بني سويف (مجاناً — 0 ج.م.) مباشرة دون انتظار رسالة واتساب."
+                  : "Confirm your Beni Suef branch pickup (0 EGP) immediately."
+                : addr?.city === "بني سويف"
+                ? isAr
+                  ? "التوصيل والمعاينة مجاناً داخل بني سويف (0 ج.م.). يمكنك تأكيد الطلب الآن لبدء التجهيز فوراً."
+                  : "Free delivery & inspection inside Beni Suef (0 EGP). Confirm now to start preparation."
+                : isAr
+                ? "يمكنك الآن تحويل مصاريف الشحن ورفع صورة الإيصال مباشرة لتأكيد طلبك وتسريع التجهيز، أو من خلال الرابط الذي سيصلك على واتساب."
+                : "Transfer your shipping fee and upload the receipt now to fast-track your order confirmation."}
+            </p>
+          </div>
+          <LocaleLink
+            href={`/orders/confirm/${encodeURIComponent(orderData.confirmToken)}`}
+            className="min-h-[44px] px-6 rounded-full bg-[#0F1115] hover:bg-[#D9480F] text-white text-sm font-extrabold inline-flex items-center justify-center whitespace-nowrap transition-colors"
+          >
+            {isAr ? "تأكيد الطلب الآن" : "Confirm Order Now"}
+          </LocaleLink>
+        </div>
+      )}
 
       <div className="grid md:grid-cols-3 gap-6">
         {/* Order Summary */}

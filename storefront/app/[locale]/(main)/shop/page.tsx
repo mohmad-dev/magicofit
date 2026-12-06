@@ -95,15 +95,26 @@ export default function ShopPage() {
       return undefined;
     };
 
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    const isVarInStock = (v: any) =>
+      v?.manage_inventory === false ||
+      v?.allow_backorder === true ||
+      (typeof v?.inventory_quantity === 'number' ? v.inventory_quantity > 0 : false);
+    const inStock = variants.length > 0 ? variants.some(isVarInStock) : true;
+    const managedVariants = variants.filter((v) => v?.manage_inventory !== false && !v?.allow_backorder);
+    const stock =
+      managedVariants.length > 0
+        ? managedVariants.reduce((sum, v) => sum + Math.max(0, Number(v?.inventory_quantity ?? 0)), 0)
+        : (firstVariant?.inventory_quantity ?? 0);
+
     return {
       id: product.id,
       name: product.title || '',
       price: getPrice(firstVariant),
       originalPrice: getOriginalPrice(firstVariant),
       image: product.thumbnail || product.images?.[0]?.url || '/placeholder-product.png',
-      // For demo purposes, show as available even if inventory is 0
-      inStock: true,
-      stock: firstVariant?.inventory_quantity ?? 0,
+      inStock,
+      stock,
       handle: product.handle || '',
     };
   };

@@ -8,12 +8,13 @@ import {
   isWhatsAppNotificationsEnabled,
   sendOrderCreatedWhatsApp,
 } from "./whatsapp";
+import { buildOrderConfirmationUrl } from "../utils/order-confirmation";
 
 /**
  * Order Placed Subscriber
  *
- * Reserves inventory and sends confirmation email when an order is placed
- * Triggered when an order is created
+ * Sends WhatsApp order confirmation message containing the real dynamic shipping fee
+ * and signed confirmation link when an order is created.
  */
 export default async function orderPlacedHandler({
   event: { data },
@@ -24,20 +25,11 @@ export default async function orderPlacedHandler({
   try {
     const orderId = data.id;
 
-    logger.info(`=== ORDER PLACED SUBSCRIBER START ===`);
-    logger.info(`Order ${orderId} placed - processing...`);
-
-    // Check if WhatsApp notifications are enabled
-    const whatsappEnabled = isWhatsAppNotificationsEnabled();
-    logger.info(`WhatsApp notifications enabled: ${whatsappEnabled}`);
-    logger.info(`WHATTSAPP_NOTIFICATIONS_ENABLED env var: ${process.env.WHATSAPP_NOTIFICATIONS_ENABLED}`);
-
-    if (!whatsappEnabled) {
+    if (!isWhatsAppNotificationsEnabled()) {
       logger.info("WhatsApp notifications disabled - skipping");
       return;
     }
 
-    logger.info(`Fetching order ${orderId} data...`);
     const query = container.resolve("query");
     const orderData = await query.graph({
       entity: "order",
@@ -45,15 +37,24 @@ export default async function orderPlacedHandler({
         "id",
         "display_id",
         "created_at",
+        "metadata",
         "customer.first_name",
         "customer.last_name",
         "shipping_address.first_name",
         "shipping_address.last_name",
         "shipping_address.phone",
+        "shipping_address.city",
+        "shipping_address.address_1",
+        "shipping_methods.name",
+        "shipping_methods.amount",
         "items.title",
         "items.quantity",
+        "items.detail.quantity",
+        "items.unit_price",
         "subtotal",
+        "shipping_total",
         "total",
+        "summary.*",
         "currency_code",
       ],
       filters: { id: orderId },
@@ -65,20 +66,17 @@ export default async function orderPlacedHandler({
       return;
     }
 
-    logger.info(`Order data fetched: ${JSON.stringify(order, null, 2)}`);
-    logger.info(`Sending WhatsApp notification for order ${orderId}...`);
+    const confirmUrl = buildOrderConfirmationUrl(order.id, "ar");
 
     await sendOrderCreatedWhatsApp({
       order,
+      confirmUrl,
     });
 
-    logger.info(`Order ${orderId} processed successfully`);
-    logger.info(`=== ORDER PLACED SUBSCRIBER END ===`);
+    logger.info(`Order ${orderId} WhatsApp confirmation sent successfully`);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorStack = error instanceof Error ? error.stack : "No stack trace";
     logger.error(`Error processing order placement: ${errorMessage}`);
-    logger.error(`Error stack: ${errorStack}`);
   }
 }
 

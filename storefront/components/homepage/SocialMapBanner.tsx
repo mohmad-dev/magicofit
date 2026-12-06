@@ -18,8 +18,8 @@ export default function SocialMapBanner() {
             </h2>
             <p className="text-[#525252] text-sm md:text-base leading-relaxed">
               {isAr
-                ? "بني سويف، بجوار قاعة القصر — تواصل معنا مباشرة للطلبات والاستفسارات."
-                : "Beni Suef, Next to Palace Hall — visit our store or reach out directly."}
+                ? "بني سويف، بجوار قاعة القصر — التوصيل والمعاينة مجاناً داخل بني سويف، مع شحن سريع لجميع المحافظات."
+                : "Beni Suef, Next to Palace Hall — Free delivery & inspection inside Beni Suef, with fast shipping across Egypt."}
             </p>
 
             {/* Inline Social Pills */}
