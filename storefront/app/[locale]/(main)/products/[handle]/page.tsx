@@ -104,13 +104,14 @@ export default function ProductPage() {
         try {
           const categoryId = product!.categories?.[0]?.id;
           if (!categoryId) return;
-          let regionId = process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined;
+          let regionId: string | undefined;
+          try {
+            const regions = await getRegions();
+            const egyptRegion = regions.find(r => r.currency_code === 'egp') || regions[0];
+            regionId = egyptRegion?.id;
+          } catch {}
           if (!regionId) {
-            try {
-              const regions = await getRegions();
-              const egyptRegion = regions.find(r => r.currency_code === 'egp') || regions[0];
-              regionId = egyptRegion?.id;
-            } catch {}
+            regionId = process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined;
           }
           const data = await getProducts({ limit: 10, category_id: [categoryId], region_id: regionId });
           const transformed = data.products

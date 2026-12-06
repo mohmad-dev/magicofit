@@ -30,6 +30,26 @@ interface CartState {
   syncWithMedusa: () => Promise<void>;
 }
 
+let cachedLiveRegionId: string | undefined;
+
+async function resolveLiveRegionId(): Promise<string | undefined> {
+  if (cachedLiveRegionId) return cachedLiveRegionId;
+  try {
+    const res: any = await medusaClient.get('/store/regions');
+    const regions = res?.regions || [];
+    const egypt =
+      regions.find((r: any) => String(r?.currency_code || '').toLowerCase() === 'egp') ||
+      regions[0];
+    if (egypt?.id) {
+      cachedLiveRegionId = egypt.id;
+      return egypt.id;
+    }
+  } catch {
+    // Fallback to env if regions fetch fails
+  }
+  return process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined;
+}
+
 async function ensureMedusaCart(cartId: string | null): Promise<string> {
   if (cartId) {
     try {
@@ -39,8 +59,9 @@ async function ensureMedusaCart(cartId: string | null): Promise<string> {
       // Cart no longer exists, create new one
     }
   }
+  const regionId = await resolveLiveRegionId();
   const res: any = await medusaClient.post('/store/carts', {
-    region_id: process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined,
+    region_id: regionId,
   });
   return res.cart?.id || res.id;
 }

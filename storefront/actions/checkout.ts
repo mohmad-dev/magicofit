@@ -87,9 +87,22 @@ export async function processDirectOrder(data: CheckoutData) {
       }
     }
 
+    // Resolve live Egypt/EGP region dynamically so a stale env region ID can never break checkout
+    let resolvedRegionId: string | undefined;
+    try {
+      const regionsRes: any = await medusaClient.get("/store/regions", { headers: authHeaders });
+      const regions = regionsRes?.regions || [];
+      const liveRegion =
+        regions.find((r: any) => String(r?.currency_code || "").toLowerCase() === "egp") ||
+        regions[0];
+      resolvedRegionId = liveRegion?.id;
+    } catch (regionErr) {
+      console.error("Failed to fetch live regions in checkout action:", regionErr);
+    }
+
     // Always create a new cart to ensure it's clean and has correct items/prices
     const cartRes: any = await medusaClient.post('/store/carts', {
-      region_id: process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined,
+      region_id: resolvedRegionId || process.env.NEXT_PUBLIC_MEDUSA_REGION_ID || undefined,
     }, { headers: authHeaders });
     const cart = cartRes.cart || cartRes;
     if (!cart?.id) return { success: false, error: "Failed to create cart" };
@@ -211,7 +224,7 @@ export async function processDirectOrder(data: CheckoutData) {
     }
 
     // Complete the cart to create a real order in Medusa
-    let orderId: string | number = Math.floor(100000 + Math.random() * 900000);
+    let orderId: string | null = null;
     let cartSummary: { subtotal: number; tax: number; shipping: number; total: number; currency_code: string } | null = null;
     try {
       // Fetch final cart state for tax/total info
@@ -250,13 +263,22 @@ export async function processDirectOrder(data: CheckoutData) {
       } else {
         console.warn("⚠️ Unknown response:", JSON.stringify(completeRes).slice(0, 500));
       }
+      if (!orderId) {
+        return {
+          success: false,
+          cartId,
+          orderId: null,
+          cartSummary,
+          error: "Order could not be completed on server",
+        };
+      }
     } catch (completeError: any) {
       console.error("❌ Cart completion error:", completeError);
       console.error("Error details:", completeError?.response?.data || completeError?.message);
       return {
         success: false,
         cartId: cartId,
-        orderId: orderId,
+        orderId: null,
         cartSummary,
         error: "Cart completion failed: " + (completeError?.message || "Unknown error"),
       };
@@ -287,7 +309,7 @@ export async function processDirectOrder(data: CheckoutData) {
     return {
       success: false,
       error: error instanceof Error ? error.message : "Order failed",
-      orderId: Math.floor(100000 + Math.random() * 900000),
+      orderId: null,
     };
   }
 }

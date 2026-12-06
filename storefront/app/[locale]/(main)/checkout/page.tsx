@@ -241,8 +241,19 @@ export default function CheckoutPage() {
         deliveryMethod,
       });
 
+      if (!response?.success || !response?.orderId) {
+        setErrors({
+          fullName:
+            locale === "ar"
+              ? "تعذّر تسجيل الطلب على الخادم حالياً. برجاء المحاولة مرة أخرى خلال لحظات."
+              : "Could not submit your order right now. Please try again in a moment.",
+        });
+        setIsSubmitting(false);
+        return;
+      }
+
       // Navigate to Success Page FIRST, then clear cart (clearing triggers redirect to /shop)
-      const orderId = response.orderId || Math.floor(1000 + Math.random() * 9000);
+      const orderId = response.orderId;
       const cartData = response.cartSummary;
       // Store order info in sessionStorage for success page
       if (typeof window !== 'undefined') {
