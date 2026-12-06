@@ -1,4 +1,4 @@
-# Al Magico Sports Store (`www.magicofit.shop`)
+# El Magicofit (`www.magicofit.shop`)
 
 **Status:** Live Bilingual E-Commerce Storefront  
 **Live Website:** [www.magicofit.shop](https://www.magicofit.shop)
