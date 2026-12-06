@@ -40,25 +40,68 @@ export function normalizeEgyptWhatsAppNumber(input: string) {
   return digits;
 }
 
-export async function evolutionSendText({
+// ---------------------------------------------------------------------------
+// Evolution API Anti-Ban Guard (Queue + Jitter + Typing Delay + Verify + Cap)
+// ---------------------------------------------------------------------------
+const EVO_MIN_GAP_MS = Number(process.env.WHATSAPP_MIN_GAP_MS || 2_500);
+const EVO_MAX_GAP_MS = Number(process.env.WHATSAPP_MAX_GAP_MS || 5_500);
+const EVO_MIN_TYPING_MS = Number(process.env.WHATSAPP_MIN_TYPING_MS || 1_800);
+const EVO_MAX_TYPING_MS = Number(process.env.WHATSAPP_MAX_TYPING_MS || 4_200);
+const EVO_MAX_PER_HOUR = Number(process.env.WHATSAPP_MAX_PER_HOUR || 40);
+const EVO_DEDUP_WINDOW_MS = 5 * 60 * 1_000;
+const EVO_NUMBER_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+
+let evolutionSendQueue: Promise<unknown> = Promise.resolve();
+let lastEvolutionSentAt = 0;
+const hourlySentTimestamps: number[] = [];
+const recentSentMessages = new Map<string, number>();
+const verifiedWhatsAppNumbers = new Map<string, { exists: boolean; checkedAt: number }>();
+
+function randomIntBetween(min: number, max: number) {
+  const lo = Math.min(min, max);
+  const hi = Math.max(min, max);
+  return Math.floor(lo + Math.random() * (hi - lo + 1));
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pruneTrackingMaps(now: number) {
+  const oneHourAgo = now - 60 * 60 * 1_000;
+  while (hourlySentTimestamps.length > 0 && hourlySentTimestamps[0] < oneHourAgo) {
+    hourlySentTimestamps.shift();
+  }
+  for (const [key, ts] of recentSentMessages.entries()) {
+    if (now - ts > EVO_DEDUP_WINDOW_MS) recentSentMessages.delete(key);
+  }
+  for (const [num, entry] of verifiedWhatsAppNumbers.entries()) {
+    if (now - entry.checkedAt > EVO_NUMBER_CACHE_TTL_MS) {
+      verifiedWhatsAppNumbers.delete(num);
+    }
+  }
+}
+
+async function checkNumberOnWhatsApp({
   baseUrl,
   apiKey,
   instance,
   number,
-  text,
-  timeoutMs = 15_000,
 }: {
   baseUrl: string;
   apiKey: string;
   instance: string;
   number: string;
-  text: string;
-  timeoutMs?: number;
-}) {
-  const url = `${baseUrl.replace(/\/$/, "")}/message/sendText/${encodeURIComponent(instance)}`;
+}): Promise<boolean> {
+  const now = Date.now();
+  const cached = verifiedWhatsAppNumbers.get(number);
+  if (cached && now - cached.checkedAt < EVO_NUMBER_CACHE_TTL_MS) {
+    return cached.exists;
+  }
 
+  const url = `${baseUrl.replace(/\/$/, "")}/chat/whatsappNumbers/${encodeURIComponent(instance)}`;
   const controller = new AbortController();
-  const t = setTimeout(() => controller.abort(), timeoutMs);
+  const t = setTimeout(() => controller.abort(), 8_000);
 
   try {
     const res = await fetch(url, {
@@ -67,23 +110,121 @@ export async function evolutionSendText({
         "Content-Type": "application/json; charset=utf-8",
         apikey: apiKey,
       },
-      body: JSON.stringify({
-        number,
-        text,
-        linkPreview: false,
-      }),
+      body: JSON.stringify({ numbers: [number] }),
       signal: controller.signal,
     });
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new Error(`Evolution API sendText failed: ${res.status} ${res.statusText} ${body}`);
+    if (!res.ok) return true; // Fail open if check endpoint unavailable
+    const data = (await res.json().catch(() => null)) as
+      | Array<{ exists?: boolean }>
+      | null;
+    if (Array.isArray(data) && data.length > 0 && typeof data[0]?.exists === "boolean") {
+      const exists = data[0].exists;
+      verifiedWhatsAppNumbers.set(number, { exists, checkedAt: now });
+      return exists;
     }
-
-    return await res.json().catch(() => ({}));
+    return true;
+  } catch {
+    return true;
   } finally {
     clearTimeout(t);
   }
+}
+
+export async function evolutionSendText({
+  baseUrl,
+  apiKey,
+  instance,
+  number,
+  text,
+  timeoutMs = 25_000,
+}: {
+  baseUrl: string;
+  apiKey: string;
+  instance: string;
+  number: string;
+  text: string;
+  timeoutMs?: number;
+}) {
+  const run = async () => {
+    const now = Date.now();
+    pruneTrackingMaps(now);
+
+    // 1. Duplicate protection (same recipient + same text within 5 minutes)
+    const dedupKey = `${number}::${text}`;
+    const lastSame = recentSentMessages.get(dedupKey);
+    if (lastSame && now - lastSame < EVO_DEDUP_WINDOW_MS) {
+      console.warn(`[WhatsApp Anti-Ban] Skipped duplicate message to ${number}`);
+      return { skipped: true, reason: "duplicate" };
+    }
+
+    // 2. Hourly rate-limit circuit breaker
+    if (hourlySentTimestamps.length >= EVO_MAX_PER_HOUR) {
+      console.warn(
+        `[WhatsApp Anti-Ban] Hourly cap (${EVO_MAX_PER_HOUR}/hr) reached; skipping send to ${number}`
+      );
+      return { skipped: true, reason: "rate_limited" };
+    }
+
+    // 3. Pre-verify number exists on WhatsApp before sending
+    const exists = await checkNumberOnWhatsApp({ baseUrl, apiKey, instance, number });
+    if (!exists) {
+      console.warn(`[WhatsApp Anti-Ban] Number ${number} is not registered on WhatsApp; skipping`);
+      return { skipped: true, reason: "not_on_whatsapp" };
+    }
+
+    // 4. Randomized inter-message cooldown (anti-burst spacing)
+    if (lastEvolutionSentAt > 0) {
+      const elapsed = Date.now() - lastEvolutionSentAt;
+      const requiredGap = randomIntBetween(EVO_MIN_GAP_MS, EVO_MAX_GAP_MS);
+      if (elapsed < requiredGap) {
+        await sleep(requiredGap - elapsed);
+      }
+    }
+
+    // 5. Humanized typing simulation delay (Evolution API native `delay`)
+    const typingDelayMs = randomIntBetween(EVO_MIN_TYPING_MS, EVO_MAX_TYPING_MS);
+    const url = `${baseUrl.replace(/\/$/, "")}/message/sendText/${encodeURIComponent(instance)}`;
+
+    const controller = new AbortController();
+    const t = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          apikey: apiKey,
+        },
+        body: JSON.stringify({
+          number,
+          text,
+          delay: typingDelayMs,
+          linkPreview: false,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`Evolution API sendText failed: ${res.status} ${res.statusText} ${body}`);
+      }
+
+      const sentAt = Date.now();
+      lastEvolutionSentAt = sentAt;
+      hourlySentTimestamps.push(sentAt);
+      recentSentMessages.set(dedupKey, sentAt);
+
+      return await res.json().catch(() => ({}));
+    } finally {
+      clearTimeout(t);
+    }
+  };
+
+  // Serialize all Evolution API sends through a single queue
+  const task = evolutionSendQueue.then(run, run);
+  evolutionSendQueue = task.catch(() => undefined);
+  return task;
 }
 
 export async function metaCloudSendRequest({
