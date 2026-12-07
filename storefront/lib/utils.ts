@@ -33,12 +33,18 @@ export function getVariantOptionValue(
   optionTitle: string
 ): string | undefined {
   if (!variantOptions) return undefined;
+  const target = optionTitle.trim().toLowerCase();
   if (Array.isArray(variantOptions)) {
-    const found = variantOptions.find(o => o.option?.title === optionTitle);
+    const found = variantOptions.find(
+      (o) => o.option?.title?.trim().toLowerCase() === target
+    );
     return found?.value;
   }
   // Legacy Record format
-  return variantOptions[optionTitle];
+  const matchKey = Object.keys(variantOptions).find(
+    (k) => k.trim().toLowerCase() === target
+  );
+  return matchKey ? variantOptions[matchKey] : variantOptions[optionTitle];
 }
 
 /**

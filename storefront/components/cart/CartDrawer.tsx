@@ -17,6 +17,7 @@ interface CartItem {
   variant?: {
     size?: string;
     color?: string;
+    options?: Record<string, string>;
   };
 }
 

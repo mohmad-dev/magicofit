@@ -39,6 +39,8 @@ async function fetchOrderSummary(req: MedusaRequest, orderId: string) {
       "shipping_methods.amount",
       "items.id",
       "items.title",
+      "items.variant_title",
+      "items.metadata",
       "items.quantity",
       "items.detail.quantity",
       "items.unit_price",
@@ -83,9 +85,24 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
           const quantity = Number(it?.quantity ?? it?.detail?.quantity ?? 1) || 1;
           const unitPrice = Number(it?.unit_price ?? 0) || 0;
           const itemTotal = Number(it?.total) > 0 ? Number(it.total) : unitPrice * quantity;
+          const meta = (it?.metadata || {}) as Record<string, any>;
+          const metaParts = [
+            meta.selected_color,
+            meta.selected_size,
+            ...Object.entries(meta)
+              .filter(([k, v]) => k !== "selected_color" && k !== "selected_size" && typeof v === "string" && v)
+              .map(([, v]) => v),
+          ].filter(Boolean);
+          const variantLabel =
+            metaParts.length > 0
+              ? metaParts.join(" / ")
+              : it?.variant_title && !/default/i.test(String(it.variant_title))
+              ? String(it.variant_title)
+              : "";
+          const titleWithVariant = variantLabel ? `${it.title} (${variantLabel})` : it.title;
           return {
             id: it.id,
-            title: it.title,
+            title: titleWithVariant,
             quantity,
             unit_price: unitPrice,
             total: itemTotal,

@@ -12,6 +12,7 @@ export interface CartItem {
   variant?: {
     size?: string;
     color?: string;
+    options?: Record<string, string>;
   };
   variantId?: string;
   medusaLineItemId?: string;
@@ -81,7 +82,8 @@ export const useCartStore = create<CartState>()(
         const existingItem = items.find(
           (i) => i.productId === item.productId && 
           i.variant?.size === item.variant?.size && 
-          i.variant?.color === item.variant?.color
+          i.variant?.color === item.variant?.color &&
+          JSON.stringify(i.variant?.options || {}) === JSON.stringify(item.variant?.options || {})
         );
 
         if (existingItem) {

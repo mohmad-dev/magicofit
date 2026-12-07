@@ -12,6 +12,7 @@ interface CartItem {
   variant?: {
     size?: string;
     color?: string;
+    options?: Record<string, string>;
   };
   variantId?: string;
 }
@@ -125,9 +126,18 @@ export async function processDirectOrder(data: CheckoutData) {
       }
 
       if (vId) {
+        const lineMeta: Record<string, string> = {};
+        if (item.variant?.size) lineMeta.selected_size = item.variant.size;
+        if (item.variant?.color) lineMeta.selected_color = item.variant.color;
+        if (item.variant?.options) {
+          for (const [k, v] of Object.entries(item.variant.options)) {
+            if (k && v) lineMeta[k.trim()] = v;
+          }
+        }
         await medusaClient.post(`/store/carts/${cartId}/line-items`, {
           variant_id: vId,
           quantity: item.quantity,
+          ...(Object.keys(lineMeta).length > 0 ? { metadata: lineMeta } : {}),
         }, { headers: authHeaders }).catch(e => console.error("Medusa line item error:", e));
       } else {
         console.error(`Skipping item ${item.name} because variantId could not be resolved.`);

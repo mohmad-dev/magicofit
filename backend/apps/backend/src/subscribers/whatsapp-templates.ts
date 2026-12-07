@@ -27,8 +27,22 @@ export const whatsappTemplates: Record<string, WhatsAppTemplate> = {
             .slice(0, 6)
             .map((it: any) => {
               const title = it?.title || "منتج";
+              const meta = (it?.metadata || {}) as Record<string, any>;
+              const metaParts = [
+                meta.selected_color,
+                meta.selected_size,
+                ...Object.entries(meta)
+                  .filter(([k, v]) => k !== "selected_color" && k !== "selected_size" && typeof v === "string" && v)
+                  .map(([, v]) => v),
+              ].filter(Boolean);
+              const variantSuffix =
+                metaParts.length > 0
+                  ? ` (${metaParts.join(" / ")})`
+                  : it?.variant_title && !/default/i.test(String(it.variant_title))
+                  ? ` (${it.variant_title})`
+                  : "";
               const qty = Number(it?.quantity ?? it?.detail?.quantity ?? 1) || 1;
-              return `- ${title} × ${qty}`;
+              return `- ${title}${variantSuffix} × ${qty}`;
             })
             .join("\n")
         : "";

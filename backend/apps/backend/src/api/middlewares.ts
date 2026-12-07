@@ -114,19 +114,70 @@ function sanitizeProductHandleOnUpdate(
   next();
 }
 
+function sanitizeProductBodyOnCreateOrUpdate(
+  req: MedusaRequest,
+  _res: MedusaResponse,
+  next: MedusaNextFunction
+) {
+  const body = req.body as Record<string, unknown> | undefined;
+  if (body && typeof body === "object") {
+    // Trim option titles on product create/update
+    if (Array.isArray(body.options)) {
+      body.options.forEach((opt) => {
+        if (opt && typeof opt === "object" && "title" in opt) {
+          const o = opt as Record<string, unknown>;
+          if (typeof o.title === "string") o.title = o.title.trim();
+        }
+      });
+    }
+    if (typeof body.title === "string" && req.path.includes("/options")) {
+      body.title = body.title.trim();
+    }
+
+    // Force inventory management OFF for all variants created/updated via Admin
+    const forceNoInventory = (v: unknown) => {
+      if (v && typeof v === "object") {
+        const variant = v as Record<string, unknown>;
+        variant.manage_inventory = false;
+        variant.allow_backorder = true;
+      }
+    };
+
+    if (Array.isArray(body.variants)) {
+      body.variants.forEach(forceNoInventory);
+    }
+    if (Array.isArray(body.create)) {
+      body.create.forEach(forceNoInventory);
+    }
+    if (Array.isArray(body.update)) {
+      body.update.forEach(forceNoInventory);
+    }
+    if (req.path.includes("/variants") && !req.path.endsWith("/batch")) {
+      forceNoInventory(body);
+    }
+  }
+  next();
+}
+
 export default defineMiddlewares({
   routes: [
     {
-      // Auto-generate clean ASCII handles for Arabic/empty product titles in Admin
+      // Auto-generate clean ASCII handles and disable inventory tracking on product create
       matcher: "/admin/products",
       method: "POST",
-      middlewares: [ensureValidProductHandle],
+      middlewares: [ensureValidProductHandle, sanitizeProductBodyOnCreateOrUpdate],
     },
     {
-      // Sanitize Arabic/invalid handles on product updates without breaking existing ones
+      // Sanitize handles/options/variants on product updates without breaking existing handles
       matcher: "/admin/products/:id",
       method: "POST",
-      middlewares: [sanitizeProductHandleOnUpdate],
+      middlewares: [sanitizeProductHandleOnUpdate, sanitizeProductBodyOnCreateOrUpdate],
+    },
+    {
+      // Always keep inventory management disabled for product variants & trim options
+      matcher: "/admin/products/:id/*",
+      method: "POST",
+      middlewares: [sanitizeProductBodyOnCreateOrUpdate],
     },
     {
       // Bypass publishable key requirement for public contact form

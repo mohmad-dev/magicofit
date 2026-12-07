@@ -48,6 +48,8 @@ export default async function orderPlacedHandler({
         "shipping_methods.name",
         "shipping_methods.amount",
         "items.title",
+        "items.variant_title",
+        "items.metadata",
         "items.quantity",
         "items.detail.quantity",
         "items.unit_price",

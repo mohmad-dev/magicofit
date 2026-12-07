@@ -6,6 +6,11 @@ interface OrderItem {
   name: string;
   price: number;
   quantity: number;
+  variant?: {
+    size?: string;
+    color?: string;
+    options?: Record<string, string>;
+  };
 }
 
 interface OrderSummaryProps {
@@ -38,17 +43,27 @@ export default function OrderSummary({
       {/* Items List */}
       <div className="space-y-3">
         <h3 className="font-medium text-gray-900">Order Items</h3>
-        {items.map((item) => (
-          <div key={item.id} className="flex justify-between text-sm">
-            <div className="flex-1">
-              <p className="text-gray-900">{item.name}</p>
-              <p className="text-gray-500">Qty: {item.quantity}</p>
+        {items.map((item) => {
+          const variantParts = [
+            item.variant?.color,
+            item.variant?.size,
+            ...Object.values(item.variant?.options || {}),
+          ].filter(Boolean);
+          return (
+            <div key={item.id} className="flex justify-between text-sm">
+              <div className="flex-1">
+                <p className="text-gray-900 font-medium">{item.name}</p>
+                {variantParts.length > 0 && (
+                  <p className="text-xs text-gray-500">{variantParts.join(" • ")}</p>
+                )}
+                <p className="text-gray-500">Qty: {item.quantity}</p>
+              </div>
+              <p className="font-medium text-gray-900">
+                {formatPrice(item.price * item.quantity)}
+              </p>
             </div>
-            <p className="font-medium text-gray-900">
-              {formatPrice(item.price * item.quantity)}
-            </p>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Summary */}

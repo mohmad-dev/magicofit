@@ -22,6 +22,34 @@ import { getProductByHandle, getProducts, getRegions } from "@/lib/store-api";
 import type { MedusaProduct } from "@/lib/types/medusa";
 
 export default function ProductPage() {
+  const isSizeOptionTitle = (title?: string) => {
+    const normalized = (title || "").trim().toLowerCase();
+    return ["size", "sizes", "المقاس", "مقاس", "المقاسات", "مقاسات"].includes(normalized);
+  };
+  const isColorOptionTitle = (title?: string) => {
+    const normalized = (title || "").trim().toLowerCase();
+    return [
+      "color",
+      "colour",
+      "colors",
+      "colours",
+      "اللون",
+      "لون",
+      "الألوان",
+      "الالوان",
+      "الوان",
+    ].includes(normalized);
+  };
+  const isDefaultOption = (opt: { values?: Array<{ value?: string }> }) => {
+    if (!opt.values || opt.values.length === 0) return true;
+    return opt.values.every(
+      (v) =>
+        v.value?.toLowerCase().includes("default") ||
+        v.value === "Default Title" ||
+        v.value === "Default option"
+    );
+  };
+
   const router = useRouter();
   const addItem = useCartStore((state) => state.addItem);
   const addToWishlist = useWishlistStore((state) => state.addItem);
@@ -64,26 +92,33 @@ export default function ProductPage() {
         const productData = await getProductByHandle(handle, regionId);
         setProduct(productData);
         
-        // Set default selected options from first in-stock variant (fallback to first variant)
-        if (productData.variants && productData.variants.length > 0) {
+        // Set default selected options from first in-stock variant (fallback to first option value)
+        if (productData.options && productData.options.length > 0) {
+          const variantsList = productData.variants || [];
           const isInStockVar = (v: any) =>
-            v?.manage_inventory === false ||
+            v?.manage_inventory !== true ||
             v?.allow_backorder === true ||
-            (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : false);
-          const defaultVariant = productData.variants.find(isInStockVar) || productData.variants[0];
-          const defaultSize = getVariantOptionValue(defaultVariant.options, "Size");
-          const defaultColor = getVariantOptionValue(defaultVariant.options, "Color");
-          if (defaultSize) setSelectedSize(defaultSize);
-          if (defaultColor) setSelectedColor(defaultColor);
-          // Set defaults for all other options (Fabric, Material, etc.)
-          if (productData.options) {
-            const initialOpts: Record<string, string> = {};
-            productData.options.forEach((opt) => {
-              const val = getVariantOptionValue(defaultVariant.options, opt.title);
-              if (val) initialOpts[opt.title] = val;
-            });
-            setSelectedOptions(initialOpts);
-          }
+            (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : true);
+          const defaultVariant = variantsList.find(isInStockVar) || variantsList[0];
+
+          const initialOpts: Record<string, string> = {};
+          productData.options.forEach((opt) => {
+            if (isDefaultOption(opt)) return;
+            const fromVariant = defaultVariant
+              ? getVariantOptionValue(defaultVariant.options, opt.title)
+              : undefined;
+            const chosenValue = fromVariant || opt.values?.[0]?.value;
+            if (!chosenValue) return;
+
+            if (isSizeOptionTitle(opt.title)) {
+              setSelectedSize(chosenValue);
+            } else if (isColorOptionTitle(opt.title)) {
+              setSelectedColor(chosenValue);
+            } else {
+              initialOpts[opt.title] = chosenValue;
+            }
+          });
+          setSelectedOptions(initialOpts);
         }
       } catch (err) {
         console.error('Error fetching product:', err);
@@ -206,18 +241,26 @@ export default function ProductPage() {
     notFound();
   }
 
-  // Find matching variant based on ALL selected options
-  const selectedVariant = product.variants?.find(
-    (v) => {
-      const sizeMatch = !selectedSize || getVariantOptionValue(v.options, "Size") === selectedSize;
-      const colorMatch = !selectedColor || getVariantOptionValue(v.options, "Color") === selectedColor;
-      // Match all other dynamic options (Fabric, Material, etc.)
-      const otherMatch = Object.entries(selectedOptions).every(
-        ([title, value]) => title === "Size" || title === "Color" || getVariantOptionValue(v.options, title) === value
-      );
-      return sizeMatch && colorMatch && otherMatch;
-    }
-  );
+  const sizeOptionTitle =
+    product.options?.find((o) => !isDefaultOption(o) && isSizeOptionTitle(o.title))?.title ||
+    "Size";
+  const colorOptionTitle =
+    product.options?.find((o) => !isDefaultOption(o) && isColorOptionTitle(o.title))?.title ||
+    "Color";
+
+  // Find matching variant based on ALL selected options (when product has a variant matrix)
+  const selectedVariant = product.variants?.find((v) => {
+    const vSize = getVariantOptionValue(v.options, sizeOptionTitle);
+    const vColor = getVariantOptionValue(v.options, colorOptionTitle);
+    const sizeMatch = !selectedSize || !vSize || vSize === selectedSize;
+    const colorMatch = !selectedColor || !vColor || vColor === selectedColor;
+    const otherMatch = Object.entries(selectedOptions).every(([title, value]) => {
+      if (isSizeOptionTitle(title) || isColorOptionTitle(title)) return true;
+      const vOpt = getVariantOptionValue(v.options, title);
+      return !vOpt || vOpt === value;
+    });
+    return sizeMatch && colorMatch && otherMatch;
+  });
 
   // Use first variant price for all options (fixed price for product)
   const firstVariant = product.variants?.[0];
@@ -247,9 +290,9 @@ export default function ProductPage() {
   const originalPrice = getOriginalPrice(firstVariant);
 
   const isVariantInStock = (v: any) =>
-    v?.manage_inventory === false ||
+    v?.manage_inventory !== true ||
     v?.allow_backorder === true ||
-    (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : false);
+    (typeof v?.inventory_quantity === "number" ? v.inventory_quantity > 0 : true);
 
   const activeVariant = selectedVariant || firstVariant;
   const inventoryQuantity = activeVariant?.inventory_quantity ?? 0;
@@ -272,6 +315,8 @@ export default function ProductPage() {
     { label: product.title, href: `/products/${product.handle}` },
   ];
 
+  const extraSelectedOptions = Object.keys(selectedOptions).length > 0 ? selectedOptions : undefined;
+
   const handleAddToCart = (productId: string) => {
     if (!selectedInStock) return;
     addItem({
@@ -283,6 +328,7 @@ export default function ProductPage() {
       variant: {
         size: selectedSize,
         color: selectedColor,
+        options: extraSelectedOptions,
       },
       variantId: activeVariant?.id,
     });
@@ -302,6 +348,7 @@ export default function ProductPage() {
       variant: {
         size: selectedSize,
         color: selectedColor,
+        options: extraSelectedOptions,
       },
       variantId: variantToUse.id,
     });
@@ -354,62 +401,77 @@ export default function ProductPage() {
             )}
           </div>
 
-          {/* Variant Selectors - Dynamic for ALL product options */}
+          {/* Variant Selectors - Dynamic for ALL product options (English & Arabic) */}
           <div className="space-y-4">
-            {product.options?.filter((o) => {
-              // Filter out default/empty options (e.g., "Default option", "Default Title")
-              if (!o.values || o.values.length === 0) return false;
-              // Hide options with only "Default" values
-              const hasOnlyDefaults = o.values.every(v =>
-                v.value?.toLowerCase().includes('default') ||
-                v.value === 'Default Title' ||
-                v.value === 'Default option'
-              );
-              return !hasOnlyDefaults;
-            }).map((option) => {
-              const isSize = option.title === "Size";
-              const isColor = option.title === "Color";
-              const selectedValue = isSize ? selectedSize : isColor ? selectedColor : selectedOptions[option.title];
+            {product.options?.filter((o) => !isDefaultOption(o)).map((option) => {
+              const isSize = isSizeOptionTitle(option.title);
+              const isColor = isColorOptionTitle(option.title);
+              const selectedValue = isSize
+                ? selectedSize
+                : isColor
+                ? selectedColor
+                : selectedOptions[option.title];
+
+              const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+              // Only restrict option availability if variants actually carry values for this option.
+              // If the owner added options without creating a variant matrix, keep all values enabled.
+              const matchingVariantValues = hasVariants
+                ? (product.variants!
+                    .map((v) => getVariantOptionValue(v.options, option.title))
+                    .filter(Boolean) as string[])
+                : [];
+              const finalAvailableValues =
+                hasVariants && matchingVariantValues.length > 0
+                  ? (product.variants!
+                      .filter((v) => isVariantInStock(v))
+                      .map((v) => getVariantOptionValue(v.options, option.title))
+                      .filter(Boolean) as string[])
+                  : undefined;
+
               const onSelect = (val: string) => {
                 if (isSize) setSelectedSize(val);
                 else if (isColor) setSelectedColor(val);
                 else setSelectedOptions((prev) => ({ ...prev, [option.title]: val }));
 
-                // If changing this option makes the current combo unavailable/nonexistent,
-                // sync sibling options to an in-stock variant that has this value.
-                const nextSize = isSize ? val : selectedSize;
-                const nextColor = isColor ? val : selectedColor;
-                const exactCombo = product.variants?.find(
-                  (v) =>
-                    (!nextSize || getVariantOptionValue(v.options, "Size") === nextSize) &&
-                    (!nextColor || getVariantOptionValue(v.options, "Color") === nextColor) &&
-                    isVariantInStock(v)
-                );
-                if (!exactCombo && product.variants) {
-                  const fallbackMatch =
-                    product.variants.find(
-                      (v) =>
-                        getVariantOptionValue(v.options, option.title) === val &&
-                        isVariantInStock(v)
-                    ) ||
-                    product.variants.find(
-                      (v) => getVariantOptionValue(v.options, option.title) === val
-                    );
-                  if (fallbackMatch) {
-                    const matchedSize = getVariantOptionValue(fallbackMatch.options, "Size");
-                    const matchedColor = getVariantOptionValue(fallbackMatch.options, "Color");
-                    if (matchedSize && !isSize) setSelectedSize(matchedSize);
-                    if (matchedColor && !isColor) setSelectedColor(matchedColor);
+                // Sync sibling options only when variants actually define a matrix for this option
+                if (hasVariants && matchingVariantValues.length > 0) {
+                  const nextSize = isSize ? val : selectedSize;
+                  const nextColor = isColor ? val : selectedColor;
+                  const exactCombo = product.variants!.find(
+                    (v) =>
+                      (!nextSize ||
+                        !getVariantOptionValue(v.options, sizeOptionTitle) ||
+                        getVariantOptionValue(v.options, sizeOptionTitle) === nextSize) &&
+                      (!nextColor ||
+                        !getVariantOptionValue(v.options, colorOptionTitle) ||
+                        getVariantOptionValue(v.options, colorOptionTitle) === nextColor) &&
+                      isVariantInStock(v)
+                  );
+                  if (!exactCombo) {
+                    const fallbackMatch =
+                      product.variants!.find(
+                        (v) =>
+                          getVariantOptionValue(v.options, option.title) === val &&
+                          isVariantInStock(v)
+                      ) ||
+                      product.variants!.find(
+                        (v) => getVariantOptionValue(v.options, option.title) === val
+                      );
+                    if (fallbackMatch) {
+                      const matchedSize = getVariantOptionValue(
+                        fallbackMatch.options,
+                        sizeOptionTitle
+                      );
+                      const matchedColor = getVariantOptionValue(
+                        fallbackMatch.options,
+                        colorOptionTitle
+                      );
+                      if (matchedSize && !isSize) setSelectedSize(matchedSize);
+                      if (matchedColor && !isColor) setSelectedColor(matchedColor);
+                    }
                   }
                 }
               };
-              const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
-              const finalAvailableValues = hasVariants
-                ? (product.variants
-                    .filter((v) => isVariantInStock(v))
-                    .map((v) => getVariantOptionValue(v.options, option.title))
-                    .filter(Boolean) as string[])
-                : undefined;
 
               if (isColor) {
                 return (
@@ -419,6 +481,7 @@ export default function ProductPage() {
                     selectedColor={selectedValue}
                     onSelect={onSelect}
                     availableColors={finalAvailableValues}
+                    label={option.title.trim()}
                   />
                 );
               }
@@ -426,9 +489,9 @@ export default function ProductPage() {
               if (isSize) {
                 return (
                   <div key={option.id}>
-                    <div className="flex items-center justify-between">
-                      <label className="text-sm font-bold text-neutral-900 uppercase tracking-wide">{t("size")}</label>
-                      <button onClick={() => setIsSizeGuideOpen(true)} className="flex items-center gap-1 text-sm text-primary-600 hover:text-primary-700 font-medium underline">
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-sm font-bold text-neutral-900 uppercase tracking-wide">{option.title.trim() || t("size")}</label>
+                      <button type="button" onClick={() => setIsSizeGuideOpen(true)} className="flex items-center gap-1 text-sm text-primary-600 hover:text-primary-700 font-medium underline cursor-pointer">
                         <Ruler className="h-3.5 w-3.5" />
                         {t("sizeGuide")}
                       </button>
@@ -446,7 +509,7 @@ export default function ProductPage() {
               // Generic option selector (Fabric, Material, etc.)
               return (
                 <div key={option.id}>
-                  <label className="text-sm font-bold text-neutral-900 uppercase tracking-wide mb-2 block">{option.title}</label>
+                  <label className="text-sm font-bold text-neutral-900 uppercase tracking-wide mb-2 block">{option.title.trim()}</label>
                   <div className="flex flex-wrap gap-2">
                     {option.values.map((v) => {
                       const isAvailable = !finalAvailableValues || finalAvailableValues.includes(v.value);
@@ -454,14 +517,15 @@ export default function ProductPage() {
                       return (
                         <button
                           key={v.id || v.value}
+                          type="button"
                           onClick={() => isAvailable && onSelect(v.value)}
                           disabled={!isAvailable}
                           className={cn(
-                            "px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-all",
+                            "min-h-[44px] px-4 py-2 rounded-lg border-2 text-sm font-semibold transition-all",
                             isSelected
-                              ? "border-primary-600 bg-primary-600 text-white"
+                              ? "border-primary-600 bg-primary-600 text-white cursor-pointer"
                               : isAvailable
-                              ? "border-neutral-300 bg-white text-neutral-900 hover:border-primary-600 hover:text-primary-600"
+                              ? "border-neutral-300 bg-white text-neutral-900 hover:border-primary-600 hover:text-primary-600 cursor-pointer"
                               : "border-neutral-200 bg-neutral-50 text-neutral-400 cursor-not-allowed"
                           )}
                         >

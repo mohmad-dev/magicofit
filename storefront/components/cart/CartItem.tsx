@@ -13,6 +13,7 @@ interface CartItemProps {
   variant?: {
     size?: string;
     color?: string;
+    options?: Record<string, string>;
   };
   onUpdateQuantity: (quantity: number) => void;
   onRemove: () => void;
@@ -48,9 +49,13 @@ export default function CartItem({
           <h3 className="font-medium text-gray-900 line-clamp-2">{name}</h3>
           {variant && (
             <p className="mt-1 text-xs text-gray-500">
-              {variant.size && `${t("size")}: ${variant.size}`}
-              {variant.size && variant.color && " • "}
-              {variant.color && `${t("color")}: ${variant.color}`}
+              {[
+                variant.size ? `${t("size")}: ${variant.size}` : null,
+                variant.color ? `${t("color")}: ${variant.color}` : null,
+                ...Object.entries(variant.options || {}).map(([k, v]) => `${k}: ${v}`),
+              ]
+                .filter(Boolean)
+                .join(" • ")}
             </p>
           )}
           <p className="mt-1 text-sm font-semibold text-gray-900">
