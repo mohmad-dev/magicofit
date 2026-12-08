@@ -68,27 +68,59 @@ function toAsciiSlug(input: string): string {
     .slice(0, 48);
 }
 
+function applyValidHandle(target: Record<string, unknown> | undefined) {
+  if (!target || typeof target !== "object") return;
+  const rawHandle = typeof target.handle === "string" ? target.handle.trim() : "";
+  const isValidAsciiHandle = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawHandle);
+
+  if (!rawHandle || !isValidAsciiHandle) {
+    const source =
+      rawHandle && /[a-zA-Z0-9\u0600-\u06FF]/.test(rawHandle)
+        ? rawHandle
+        : typeof target.title === "string"
+        ? target.title.trim()
+        : "";
+    const baseSlug = toAsciiSlug(source);
+    const suffix = Math.random().toString(36).slice(2, 6);
+    target.handle = baseSlug
+      ? `${baseSlug}-${suffix}`
+      : `product-${Date.now().toString(36)}`;
+  }
+}
+
 function ensureValidProductHandle(
   req: MedusaRequest,
   _res: MedusaResponse,
   next: MedusaNextFunction
 ) {
   const body = req.body as Record<string, unknown> | undefined;
-  if (body && typeof body === "object") {
-    const rawHandle = typeof body.handle === "string" ? body.handle.trim() : "";
-    const isValidAsciiHandle = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawHandle);
+  const validated = (req as unknown as { validatedBody?: Record<string, unknown> })
+    .validatedBody;
 
-    if (!rawHandle || !isValidAsciiHandle) {
-      const source =
-        rawHandle || (typeof body.title === "string" ? body.title.trim() : "");
-      const baseSlug = toAsciiSlug(source);
-      const suffix = Math.random().toString(36).slice(2, 6);
-      body.handle = baseSlug
-        ? `${baseSlug}-${suffix}`
-        : `product-${Date.now().toString(36)}`;
+  applyValidHandle(body);
+  if (validated && typeof validated === "object") {
+    if (body && typeof body.handle === "string") {
+      validated.handle = body.handle;
+    } else {
+      applyValidHandle(validated);
     }
   }
   next();
+}
+
+function applySanitizeHandleOnUpdate(target: Record<string, unknown> | undefined) {
+  if (!target || typeof target !== "object" || !("handle" in target)) return;
+  const rawHandle = typeof target.handle === "string" ? target.handle.trim() : "";
+  if (!rawHandle) {
+    delete target.handle;
+  } else if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawHandle)) {
+    const baseSlug = toAsciiSlug(rawHandle);
+    if (baseSlug) {
+      target.handle = baseSlug;
+    } else {
+      delete target.handle;
+    }
+  }
 }
 
 function sanitizeProductHandleOnUpdate(
@@ -96,22 +128,53 @@ function sanitizeProductHandleOnUpdate(
   _res: MedusaResponse,
   next: MedusaNextFunction
 ) {
-  const body = req.body as Record<string, unknown> | undefined;
-  if (body && typeof body === "object" && "handle" in body) {
-    const rawHandle = typeof body.handle === "string" ? body.handle.trim() : "";
-    if (!rawHandle) {
-      // Do not overwrite an existing handle with an empty string
-      delete body.handle;
-    } else if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(rawHandle)) {
-      const baseSlug = toAsciiSlug(rawHandle);
-      if (baseSlug) {
-        body.handle = baseSlug;
-      } else {
-        delete body.handle;
-      }
-    }
-  }
+  applySanitizeHandleOnUpdate(req.body as Record<string, unknown> | undefined);
+  applySanitizeHandleOnUpdate(
+    (req as unknown as { validatedBody?: Record<string, unknown> }).validatedBody
+  );
   next();
+}
+
+function applySanitizeProductPayload(
+  target: Record<string, unknown> | undefined,
+  reqPath: string
+) {
+  if (!target || typeof target !== "object") return;
+
+  // Trim option titles on product create/update
+  if (Array.isArray(target.options)) {
+    target.options.forEach((opt) => {
+      if (opt && typeof opt === "object" && "title" in opt) {
+        const o = opt as Record<string, unknown>;
+        if (typeof o.title === "string") o.title = o.title.trim();
+      }
+    });
+  }
+  if (typeof target.title === "string" && reqPath.includes("/options")) {
+    target.title = target.title.trim();
+  }
+
+  // Force inventory management OFF for all variants created/updated via Admin
+  const forceNoInventory = (v: unknown) => {
+    if (v && typeof v === "object") {
+      const variant = v as Record<string, unknown>;
+      variant.manage_inventory = false;
+      variant.allow_backorder = true;
+    }
+  };
+
+  if (Array.isArray(target.variants)) {
+    target.variants.forEach(forceNoInventory);
+  }
+  if (Array.isArray(target.create)) {
+    target.create.forEach(forceNoInventory);
+  }
+  if (Array.isArray(target.update)) {
+    target.update.forEach(forceNoInventory);
+  }
+  if (reqPath.includes("/variants") && !reqPath.endsWith("/batch")) {
+    forceNoInventory(target);
+  }
 }
 
 function sanitizeProductBodyOnCreateOrUpdate(
@@ -119,43 +182,14 @@ function sanitizeProductBodyOnCreateOrUpdate(
   _res: MedusaResponse,
   next: MedusaNextFunction
 ) {
-  const body = req.body as Record<string, unknown> | undefined;
-  if (body && typeof body === "object") {
-    // Trim option titles on product create/update
-    if (Array.isArray(body.options)) {
-      body.options.forEach((opt) => {
-        if (opt && typeof opt === "object" && "title" in opt) {
-          const o = opt as Record<string, unknown>;
-          if (typeof o.title === "string") o.title = o.title.trim();
-        }
-      });
-    }
-    if (typeof body.title === "string" && req.path.includes("/options")) {
-      body.title = body.title.trim();
-    }
-
-    // Force inventory management OFF for all variants created/updated via Admin
-    const forceNoInventory = (v: unknown) => {
-      if (v && typeof v === "object") {
-        const variant = v as Record<string, unknown>;
-        variant.manage_inventory = false;
-        variant.allow_backorder = true;
-      }
-    };
-
-    if (Array.isArray(body.variants)) {
-      body.variants.forEach(forceNoInventory);
-    }
-    if (Array.isArray(body.create)) {
-      body.create.forEach(forceNoInventory);
-    }
-    if (Array.isArray(body.update)) {
-      body.update.forEach(forceNoInventory);
-    }
-    if (req.path.includes("/variants") && !req.path.endsWith("/batch")) {
-      forceNoInventory(body);
-    }
-  }
+  applySanitizeProductPayload(
+    req.body as Record<string, unknown> | undefined,
+    req.path
+  );
+  applySanitizeProductPayload(
+    (req as unknown as { validatedBody?: Record<string, unknown> }).validatedBody,
+    req.path
+  );
   next();
 }
 
